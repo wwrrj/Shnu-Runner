@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-ssr
+*.local
+/src-tauri/target
+/old
+/.claude
+/wxmp
+/scratch_*
+/docs/screenshots
+/docs/route_plan/cache
+/tools/.tile_cache
+__pycache__/
+*.pyc
