@@ -17,8 +17,15 @@ export interface RunConfig {
 }
 
 export interface WechatWindowStatus {
+  supported?: boolean;
   online: boolean;
   pid: number;
+  message: string;
+}
+
+export interface MacosCaptureStatus {
+  cert_installed: boolean;
+  capturing: boolean;
   message: string;
 }
 
@@ -38,6 +45,11 @@ export interface StartRunResult {
 
 export const isTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export const isMacOS = (): boolean => {
+  if (typeof navigator === "undefined") return false;
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+};
 
 /**
  * 在浏览器里用 `npm run dev` 预览界面时没有 Rust 后端，
@@ -60,12 +72,37 @@ const mock: Record<string, (args: any) => Promise<any>> = {
   },
   async check_wechat_window() {
     await wait(300);
-    return { online: true, pid: 4242, message: "" };
+    if (isMacOS()) {
+      return {
+        supported: false,
+        online: false,
+        pid: 0,
+        message: "macOS 因系统内存保护机制暂不支持自动读取微信进程，请直接手动输入账号 ID",
+      };
+    }
+    return { supported: true, online: true, pid: 4242, message: "" };
   },
   async scan_wechat_user_id() {
     await wait(1200);
     return "a1b2c3d4e5f60718293a4b5c6d7e8f90";
   },
+  async check_macos_capture_status() {
+    await wait(200);
+    return {
+      cert_installed: true,
+      capturing: false,
+      message: "本地监听证书已就绪，可以一键获取账号 ID",
+    };
+  },
+  async install_macos_capture_cert() {
+    await wait(400);
+    return "本地证书已安装并信任";
+  },
+  async start_macos_wechat_capture() {
+    await wait(1200);
+    return "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+  },
+  async cancel_macos_wechat_capture() {},
   async api_start_running_with_retry() {
     await wait(700);
     return {
@@ -95,14 +132,16 @@ const mock: Record<string, (args: any) => Promise<any>> = {
   async append_log() {},
   async clear_logs() {},
   async export_logs_to_file() {
-    return "C:\\Users\\you\\Documents\\shnurunning_logs_preview.txt";
+    return isMacOS()
+      ? "/Users/you/Documents/shnurunning_logs_preview.txt"
+      : "C:\\Users\\you\\Documents\\shnurunning_logs_preview.txt";
   },
 };
 
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (isTauri()) return invoke<T>(cmd, args);
   if (mockEnabled() && mock[cmd]) return mock[cmd](args) as Promise<T>;
-  throw new Error("请在 Windows 客户端中使用这个功能");
+  throw new Error("请在桌面客户端中使用这个功能");
 }
 
 /* ---------- 自定义标题栏的窗口控制 ---------- */

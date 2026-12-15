@@ -2,6 +2,7 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WechatWindowStatus {
+    pub supported: bool,
     pub online: bool,
     pub pid: u32,
     pub message: String,
@@ -235,24 +236,36 @@ pub fn check_wechat_mini_program() -> WechatWindowStatus {
     {
         if let Some(pid) = win32::find_tiduan_window_pid() {
             WechatWindowStatus {
+                supported: true,
                 online: true,
                 pid,
                 message: "已检测到「体锻打卡」微信小程序在线".to_string(),
             }
         } else {
             WechatWindowStatus {
+                supported: true,
                 online: false,
                 pid: 0,
                 message: "未检测到「体锻打卡」窗口，请先在电脑微信打开该小程序".to_string(),
             }
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
         WechatWindowStatus {
+            supported: false,
             online: false,
             pid: 0,
-            message: "非 Windows 平台不支持内存扫描抓取".to_string(),
+            message: "macOS 因系统内存保护机制暂不支持自动读取微信进程，请直接手动输入账号 ID".to_string(),
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        WechatWindowStatus {
+            supported: false,
+            online: false,
+            pid: 0,
+            message: "当前平台暂不支持内存扫描抓取，请直接手动输入账号 ID".to_string(),
         }
     }
 }
@@ -264,8 +277,12 @@ pub fn fetch_wechat_user_id() -> Result<String, String> {
             .ok_or_else(|| "未找到「体锻打卡」微信小程序窗口，请先打开且登录小程序".to_string())?;
         win32::scan_process_for_user_id(pid)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        Err("仅 Windows 版本支持自动内存抓取".to_string())
+        Err("macOS 因系统安全机制暂不支持自动内存抓取，请手动输入账号 ID".to_string())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        Err("仅 Windows 版本支持自动内存抓取，请手动输入账号 ID".to_string())
     }
 }

@@ -46,6 +46,12 @@
   color-scheme: light;
 }
 
+.platform-macos {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --font-num: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  --font-mono: "SF Mono", Menlo, Monaco, Consolas, monospace;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #171614;
@@ -162,6 +168,18 @@ svg {
   padding-left: 16px;
   background: var(--titlebar);
   border-bottom: 1px solid var(--line);
+}
+
+.platform-macos .titlebar {
+  padding-left: 84px;
+  padding-right: 16px;
+}
+
+.step-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
 }
 
 .tb-brand {

@@ -1,5 +1,5 @@
-import { call, isTauri, windowControls } from "./api";
-import type { AccountItem, RunConfig, StartRunResult, WechatWindowStatus } from "./api";
+import { call, isMacOS, isTauri, windowControls } from "./api";
+import type { AccountItem, MacosCaptureStatus, RunConfig, StartRunResult, WechatWindowStatus } from "./api";
 import { ICON } from "./icons";
 import { renderSimulationMap, type SimulationTrack } from "./track-map";
 
@@ -58,14 +58,14 @@ const FAQ: { q: string; a: string }[] = [
         <p>跑步过程中请不要关闭本软件。</p>`,
   },
   {
-    q: "「一键获取」失败怎么办？",
-    a: `<p>请逐条检查：</p>
+    q: "「一键获取」失败或 macOS 怎么获取账号 ID？",
+    a: `<p><b>Windows 用户</b>请逐条检查：</p>
         <ul>
           <li>用的是 <b>Windows 电脑版微信</b>，不是网页版。</li>
           <li>已经在电脑微信里打开「体锻打卡」小程序，并且是 <b>登录状态</b>。</li>
           <li>把小程序关掉重新打开一次，回到首页后再点「一键获取」。</li>
         </ul>
-        <p>还是不行的话，可以在弹窗里点「手动输入」，把别人帮你拿到的 ID 粘贴进去。</p>`,
+        <p><b>macOS 用户</b>支持通过内置临时本地监听一键获取：首次点击「安装并信任证书」（仅用于解密 <code>cpapp.1lesson.cn</code>，其他流量原样透传），然后点「开始监听获取」，在电脑微信里打开或下拉刷新一下「体锻打卡」小程序即可自动捕获，完成后会自动恢复你原有的系统代理设置。</p>`,
   },
   {
     q: "提示「请先在小程序里手动跑一次」？",
@@ -149,6 +149,10 @@ class App {
     scanError: "",
     wechat: null as WechatWindowStatus | null,
     checkingWechat: false,
+    macosCertReady: false,
+    checkingCert: false,
+    installingCert: false,
+    certError: "",
   };
 
   // 跑步中
@@ -186,6 +190,9 @@ class App {
   private faqOpen = new Set<number>([0]);
 
   constructor() {
+    if (isMacOS()) {
+      document.documentElement.classList.add("platform-macos");
+    }
     this.resetCheckpoints();
     this.bindGlobalEvents();
     this.init();
@@ -283,11 +290,79 @@ class App {
   /* ---------------------------- 账号 ---------------------------- */
 
   private openAddAccount() {
-    this.form = { name: "", userid: "", manual: false, scanning: false, scanError: "", wechat: null, checkingWechat: false };
+    const mac = isMacOS();
+    this.form = {
+      name: "",
+      userid: "",
+      manual: false,
+      scanning: false,
+      scanError: "",
+      wechat: null,
+      checkingWechat: false,
+      macosCertReady: false,
+      checkingCert: mac,
+      installingCert: false,
+      certError: "",
+    };
     this.accountMenuOpen = false;
     this.modal = "addAccount";
     this.render();
-    this.checkWechat();
+    if (mac) {
+      void this.checkMacosCert();
+    } else {
+      void this.checkWechat();
+    }
+  }
+
+  private closeModal() {
+    if (this.modal === "addAccount" && isMacOS() && this.form.scanning) {
+      this.cancelMacosCapture();
+    }
+    this.modal = null;
+    this.renderModal();
+  }
+
+  private async checkMacosCert() {
+    this.form.checkingCert = true;
+    this.form.certError = "";
+    this.renderModal();
+    try {
+      const st = await call<MacosCaptureStatus>("check_macos_capture_status");
+      this.form.macosCertReady = st.cert_installed;
+    } catch (e) {
+      this.form.macosCertReady = false;
+      this.form.certError = String(e);
+    }
+    this.form.checkingCert = false;
+    if (this.modal === "addAccount") this.renderModal();
+  }
+
+  private async installMacosCert() {
+    if (this.form.installingCert) return;
+    this.form.installingCert = true;
+    this.form.certError = "";
+    this.renderModal();
+    this.log("INFO", "正在安装并信任 macOS 本地监听证书");
+    try {
+      const msg = await call<string>("install_macos_capture_cert");
+      this.log("SUCCESS", msg);
+      await this.checkMacosCert();
+      if (this.form.macosCertReady) {
+        this.toast("本地证书已就绪，可以开始监听获取", "ok");
+      }
+    } catch (e) {
+      this.form.certError = String(e);
+      this.log("ERROR", `安装本地证书失败：${e}`);
+    }
+    this.form.installingCert = false;
+    if (this.modal === "addAccount") this.renderModal();
+  }
+
+  private cancelMacosCapture() {
+    this.form.scanning = false;
+    void call("cancel_macos_wechat_capture").catch(() => {});
+    this.log("INFO", "已取消 macOS 本地监听并恢复系统代理");
+    if (this.modal === "addAccount") this.renderModal();
   }
 
   private async checkWechat() {
@@ -295,8 +370,11 @@ class App {
     this.renderModal();
     try {
       this.form.wechat = await call<WechatWindowStatus>("check_wechat_window");
+      if (this.form.wechat?.supported === false) {
+        this.form.manual = true;
+      }
     } catch {
-      this.form.wechat = { online: false, pid: 0, message: "" };
+      this.form.wechat = { supported: !isMacOS(), online: false, pid: 0, message: "" };
     }
     this.form.checkingWechat = false;
     this.renderModal();
@@ -304,26 +382,41 @@ class App {
 
   private async scanUserId() {
     if (this.form.scanning) return;
+    const mac = isMacOS();
     this.form.scanning = true;
     this.form.scanError = "";
     this.renderModal();
-    this.log("INFO", "开始从微信小程序读取账号 ID");
+    this.log("INFO", mac ? "已开启 macOS 临时本地监听，等待「体锻打卡」请求…" : "开始从微信小程序读取账号 ID");
     try {
-      const uid = (await call<string>("scan_wechat_user_id"))?.trim();
+      const cmd = mac ? "start_macos_wechat_capture" : "scan_wechat_user_id";
+      const uid = (await call<string>(cmd))?.trim();
       if (uid) {
         this.form.userid = uid;
         this.log("SUCCESS", `已读取账号 ID：${maskId(uid)}`);
+        if (mac) this.toast("已捕获账号 ID，并已自动恢复系统代理", "ok");
       } else {
         this.form.scanError = "没读到账号，确认小程序已经登录，再试一次";
         this.log("WARN", "没有读到账号 ID");
       }
     } catch (e) {
-      this.form.scanError = "没读到账号，确认小程序已经打开并登录，再试一次";
-      this.log("ERROR", `读取账号 ID 失败：${e}`);
+      const msg = String(e || "");
+      if (mac && msg.includes("已取消")) {
+        this.form.scanError = "";
+      } else {
+        this.form.scanError = mac
+          ? msg || "监听失败，请确认证书已信任并在微信内刷新「体锻打卡」小程序"
+          : "没读到账号，确认小程序已经打开并登录，再试一次";
+        this.log("ERROR", `读取账号 ID 失败：${e}`);
+      }
     }
     this.form.scanning = false;
     if (this.modal !== "addAccount") return;
-    await this.checkWechat();
+    if (mac) {
+      this.renderModal();
+      if (this.form.userid.trim()) document.getElementById("f-name")?.focus();
+    } else {
+      await this.checkWechat();
+    }
   }
 
   private async saveAccount() {
@@ -1020,11 +1113,15 @@ class App {
         <button class="net net-${this.net.status}" data-action="recheck-net" title="${netTitle}">
           <span class="net-dot"></span>${netLabel}
         </button>
-        <div class="win-ctrls">
-          <button class="win-btn" data-action="win-min" title="最小化" aria-label="最小化">${ICON.winMin}</button>
-          <button class="win-btn" data-action="win-max" title="${this.maximized ? "还原" : "最大化"}" aria-label="最大化">${this.maximized ? ICON.winRestore : ICON.winMax}</button>
-          <button class="win-btn close" data-action="win-close" title="关闭" aria-label="关闭">${ICON.winClose}</button>
-        </div>
+        ${
+          isMacOS()
+            ? ""
+            : `<div class="win-ctrls">
+                 <button class="win-btn" data-action="win-min" title="最小化" aria-label="最小化">${ICON.winMin}</button>
+                 <button class="win-btn" data-action="win-max" title="${this.maximized ? "还原" : "最大化"}" aria-label="最大化">${this.maximized ? ICON.winRestore : ICON.winMax}</button>
+                 <button class="win-btn close" data-action="win-close" title="关闭" aria-label="关闭">${ICON.winClose}</button>
+               </div>`
+        }
       </div>
     `;
   }
@@ -1431,9 +1528,131 @@ class App {
 
   private addAccountHTML(): string {
     const f = this.form;
-    const wechatOk = f.wechat?.online ?? false;
+    const mac = isMacOS();
     const gotId = f.userid.trim().length > 0;
     const named = f.name.trim().length > 0;
+
+    if (mac) {
+      const certReady = f.macosCertReady;
+      const step1State = certReady || gotId ? "done" : "on";
+      const step2State = gotId ? "done" : certReady || f.manual ? "on" : "";
+      const step3State = gotId ? (named ? "done" : "on") : "";
+
+      const certLine = f.checkingCert
+        ? `<span class="status muted"><span class="spinner sm"></span>正在检查本地证书…</span>`
+        : certReady
+        ? `<span class="status ok">${ICON.check}本地证书已就绪</span>`
+        : `<button class="btn btn-secondary btn-sm" data-action="install-macos-cert" ${f.installingCert ? "disabled" : ""}>
+             ${f.installingCert ? `<span class="spinner sm"></span>等待系统授权…` : "安装并信任证书"}
+           </button>
+           <button class="link" data-action="recheck-macos-cert">${ICON.refresh}重新检测</button>
+           ${f.certError ? `<div class="field-error">${esc(f.certError)}</div>` : ""}`;
+
+      let macStep2Body: string;
+      if (f.manual) {
+        macStep2Body = `
+          <input id="f-userid" class="input mono" data-form="userid" placeholder="粘贴账号 ID" value="${esc(f.userid)}" spellcheck="false" autocomplete="off" />
+          <button class="link" data-action="toggle-manual">改用一键获取</button>`;
+      } else if (gotId) {
+        macStep2Body = `
+          <span class="status ok">${ICON.check}已获取 · <span class="mono">${esc(maskId(f.userid))}</span></span>
+          <button class="link" data-action="scan">重新获取</button>`;
+      } else if (f.scanning) {
+        macStep2Body = `
+          <span class="status muted"><span class="spinner sm"></span>正在监听中… 请在微信里打开或刷新「体锻打卡」小程序</span>
+          <button class="link" data-action="cancel-macos-capture">取消监听</button>`;
+      } else {
+        macStep2Body = `
+          <button class="btn btn-primary btn-sm" data-action="scan" ${certReady ? "" : "disabled"}>开始监听获取</button>
+          <button class="link" data-action="toggle-manual">手动输入</button>
+          ${f.scanError ? `<div class="field-error">${esc(f.scanError)}</div>` : ""}`;
+      }
+
+      return `
+        <div class="overlay" data-action="modal-backdrop">
+          <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="add-title">
+            <button class="icon-btn dialog-x" data-action="modal-close" aria-label="关闭">${ICON.x}</button>
+            <h3 class="dialog-title" id="add-title">添加账号</h3>
+            <p class="dialog-body">通过本地临时监听自动获取账号 ID，完成后自动恢复系统代理。</p>
+
+            <ol class="steps">
+              <li class="step ${step1State}">
+                <span class="step-num"><span class="n">1</span><span class="c">${ICON.check}</span></span>
+                <div class="step-main">
+                  <div class="step-title">准备本地监听证书（仅首次需要）</div>
+                  <div class="step-body wrap">${certLine}</div>
+                  ${certReady ? "" : `<p class="step-hint">仅用于解密体锻打卡域名 cpapp.1lesson.cn，其余流量原样透传。</p>`}
+                </div>
+              </li>
+              <li class="step ${step2State}" data-step="id">
+                <span class="step-num"><span class="n">2</span><span class="c">${ICON.check}</span></span>
+                <div class="step-main">
+                  <div class="step-title">读取你的账号</div>
+                  <div class="step-body wrap">${macStep2Body}</div>
+                </div>
+              </li>
+              <li class="step ${step3State}" data-step="name">
+                <span class="step-num"><span class="n">3</span><span class="c">${ICON.check}</span></span>
+                <div class="step-main">
+                  <div class="step-title">给账号起个名字</div>
+                  <div class="step-body">
+                    <input id="f-name" class="input" data-form="name" maxlength="20" placeholder="比如：我自己、室友小王" value="${esc(f.name)}" autocomplete="off" />
+                  </div>
+                </div>
+              </li>
+            </ol>
+
+            <div class="dialog-foot">
+              <button class="btn btn-secondary" data-action="modal-close">取消</button>
+              <button class="btn btn-primary" id="btn-save-account" data-action="save-account" ${gotId && named ? "" : "disabled"}>保存</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const autoScanSupported = f.wechat?.supported ?? true;
+    const wechatOk = f.wechat?.online ?? false;
+
+    if (!autoScanSupported) {
+      const idState = gotId ? "done" : "on";
+      const nameState = gotId ? (named ? "done" : "on") : "";
+      return `
+        <div class="overlay" data-action="modal-backdrop">
+          <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="add-title">
+            <button class="icon-btn dialog-x" data-action="modal-close" aria-label="关闭">${ICON.x}</button>
+            <h3 class="dialog-title" id="add-title">添加账号</h3>
+            <p class="dialog-body">填写你的账号 ID 并起个名字，保存后下次打开可直接使用。</p>
+
+            <ol class="steps">
+              <li class="step ${idState}" data-step="id">
+                <span class="step-num"><span class="n">1</span><span class="c">${ICON.check}</span></span>
+                <div class="step-main">
+                  <div class="step-title">粘贴你的账号 ID</div>
+                  <div class="step-body wrap">
+                    <input id="f-userid" class="input mono" data-form="userid" placeholder="粘贴账号 ID" value="${esc(f.userid)}" spellcheck="false" autocomplete="off" />
+                  </div>
+                </div>
+              </li>
+              <li class="step ${nameState}" data-step="name">
+                <span class="step-num"><span class="n">2</span><span class="c">${ICON.check}</span></span>
+                <div class="step-main">
+                  <div class="step-title">给账号起个名字</div>
+                  <div class="step-body">
+                    <input id="f-name" class="input" data-form="name" maxlength="20" placeholder="比如：我自己、室友小王" value="${esc(f.name)}" autocomplete="off" />
+                  </div>
+                </div>
+              </li>
+            </ol>
+
+            <div class="dialog-foot">
+              <button class="btn btn-secondary" data-action="modal-close">取消</button>
+              <button class="btn btn-primary" id="btn-save-account" data-action="save-account" ${gotId && named ? "" : "disabled"}>保存</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
 
     const step1State = wechatOk || gotId ? "done" : "on";
     const step2State = gotId ? "done" : wechatOk ? "on" : "";
@@ -1479,14 +1698,14 @@ class App {
                 <div class="step-body">${wechatLine}</div>
               </div>
             </li>
-            <li class="step ${step2State}">
+            <li class="step ${step2State}" data-step="id">
               <span class="step-num"><span class="n">2</span><span class="c">${ICON.check}</span></span>
               <div class="step-main">
                 <div class="step-title">读取你的账号</div>
                 <div class="step-body wrap">${step2Body}</div>
               </div>
             </li>
-            <li class="step ${step3State}">
+            <li class="step ${step3State}" data-step="name">
               <span class="step-num"><span class="n">3</span><span class="c">${ICON.check}</span></span>
               <div class="step-main">
                 <div class="step-title">给账号起个名字</div>
@@ -1551,18 +1770,16 @@ class App {
       const named = this.form.name.trim().length > 0;
       const save = document.getElementById("btn-save-account") as HTMLButtonElement | null;
       if (save) save.disabled = !(gotId && named);
-      const steps = document.querySelectorAll<HTMLElement>(".steps .step");
-      const s2 = steps[1];
-      const s3 = steps[2];
-      if (s2 && this.form.manual) s2.className = `step ${gotId ? "done" : "on"}`;
-      if (s3) s3.className = `step ${gotId ? (named ? "done" : "on") : ""}`;
+      const idStep = document.querySelector<HTMLElement>('.steps .step[data-step="id"]');
+      const nameStep = document.querySelector<HTMLElement>('.steps .step[data-step="name"]');
+      if (idStep && this.form.manual) idStep.className = `step ${gotId ? "done" : "on"}`;
+      if (nameStep) nameStep.className = `step ${gotId ? (named ? "done" : "on") : ""}`;
     });
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (this.modal) {
-          this.modal = null;
-          this.renderModal();
+          this.closeModal();
         } else if (this.accountMenuOpen) {
           this.accountMenuOpen = false;
           this.render();
@@ -1700,11 +1917,19 @@ class App {
         break;
 
       case "modal-close":
-        this.modal = null;
-        this.renderModal();
+        this.closeModal();
         break;
       case "recheck-wechat":
         this.checkWechat();
+        break;
+      case "install-macos-cert":
+        this.installMacosCert();
+        break;
+      case "recheck-macos-cert":
+        this.checkMacosCert();
+        break;
+      case "cancel-macos-capture":
+        this.cancelMacosCapture();
         break;
       case "scan":
         this.scanUserId();

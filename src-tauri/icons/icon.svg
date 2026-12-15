@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- Apple macOS HIG 精确 824x824 连续曲率超椭圆 (Squircle)，四边各留 100px 安全边距 -->
+    <path id="macos-squircle" d="
+      M 512 100
+      C 740 100, 822 100, 873 151
+      C 924 202, 924 284, 924 512
+      C 924 740, 924 822, 873 873
+      C 822 924, 740 924, 512 924
+      C 284 924, 202 924, 151 873
+      C 100 822, 100 740, 100 512
+      C 100 284, 100 202, 151 151
+      C 202 100, 284 100, 512 100 Z
+    "/>
+
+    <clipPath id="squircle-clip">
+      <use href="#macos-squircle"/>
+    </clipPath>
+
+    <!-- 正上方光源垂直渐变（符合 macOS HIG 顶光规范） -->
+    <linearGradient id="bg-grad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7D48"/>
+      <stop offset="48%" stop-color="#EE5A2B"/>
+      <stop offset="100%" stop-color="#C83812"/>
+    </linearGradient>
+
+    <!-- 顶部柔和环境光（正上方漫反射） -->
+    <radialGradient id="overhead-glow" cx="50%" cy="14%" r="68%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- 底部微弱暗部压稳 -->
+    <linearGradient id="bottom-shade" x1="512" y1="680" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6B1400" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#6B1400" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- 倒角顶部高光描边渐变 -->
+    <linearGradient id="bevel-stroke" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="80%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFE0D1" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- macOS 标准光学外阴影（正下方，不超出 100px 安全边距） -->
+    <filter id="macos-drop-shadow" x="-12%" y="-10%" width="124%" height="126%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.28"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#4A1202" flood-opacity="0.18"/>
+    </filter>
+
+    <!-- 前景立体浮雕投影（正下方垂直投影） -->
+    <filter id="fg-elevation" x="-18%" y="-16%" width="136%" height="142%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#6E1803" flood-opacity="0.30"/>
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#6E1803" flood-opacity="0.16"/>
+    </filter>
+
+    <!-- 操场跑道弧线渐变 -->
+    <linearGradient id="track-grad" x1="200" y1="780" x2="860" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="52%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    </linearGradient>
+
+    <!-- 前景主体垂直微立体渐变（上亮下柔） -->
+    <linearGradient id="runner-grad" x1="512" y1="240" x2="512" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#FFF9F6"/>
+      <stop offset="100%" stop-color="#FFE8DE"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. macOS Squircle 底座 + 光学外阴影 -->
+  <g filter="url(#macos-drop-shadow)">
+    <use href="#macos-squircle" fill="url(#bg-grad)"/>
+  </g>
+
+  <!-- 2. 底座内部光影、跑道纹理与倒角高光 -->
+  <g clip-path="url(#squircle-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#overhead-glow)"/>
+
+    <!-- 操场标准塑胶跑道弯道分道线 -->
+    <g fill="none" stroke="url(#track-grad)" stroke-linecap="round">
+      <rect x="200" y="468" width="860" height="428" rx="214" stroke-width="24" transform="rotate(-15 512 512)"/>
+      <rect x="248" y="516" width="764" height="332" rx="166" stroke-width="15" transform="rotate(-15 512 512)"/>
+      <rect x="288" y="556" width="684" height="252" rx="126" stroke-width="9" stroke-dasharray="26 22" transform="rotate(-15 512 512)"/>
+    </g>
+
+    <rect x="100" y="680" width="824" height="244" fill="url(#bottom-shade)"/>
+
+    <!-- 内部倒角高光边缘（clip 内描边，宽度 8px 实际显示内侧 4px） -->
+    <use href="#macos-squircle" fill="none" stroke="url(#bevel-stroke)" stroke-width="8"/>
+  </g>
+
+  <!-- 3. 主视觉：动感奔跑者 + 打卡定位点（居中位于 macOS 安全视觉区） -->
+  <g filter="url(#fg-elevation)" transform="translate(0, -8)">
+    <!-- 速度流线 -->
+    <path d="M242 472 H346" stroke="#FFFFFF" stroke-opacity="0.62" stroke-width="24" stroke-linecap="round"/>
+    <path d="M214 536 H302" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="20" stroke-linecap="round"/>
+
+    <!-- 奔跑者几何剪影 -->
+    <g fill="none" stroke="url(#runner-grad)" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="590" cy="300" r="52" fill="url(#runner-grad)" stroke="none"/>
+      <path d="M532 398 L468 534" stroke-width="62"/>
+      <path d="M426 462 L532 398 L598 462 L674 446" stroke-width="50"/>
+      <path d="M472 542 L590 604 L562 736" stroke-width="56"/>
+      <path d="M468 540 L378 638 L296 674" stroke-width="54"/>
+    </g>
+
+    <!-- 打卡点定位标识 -->
+    <circle cx="724" cy="318" r="23" fill="url(#runner-grad)"/>
+    <circle cx="724" cy="318" r="44" fill="none" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="9"/>
+  </g>
+</svg>

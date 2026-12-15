@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+pub mod macos_proxy;
 pub mod memory_scanner;
 pub mod services;
 
@@ -66,6 +68,8 @@ pub struct LogRecord {
 pub struct RuntimeState {
     pub logs: Mutex<Vec<LogRecord>>,
     pub http: Client,
+    #[cfg(target_os = "macos")]
+    pub macos_capture: std::sync::Arc<macos_proxy::MacosCaptureManager>,
 }
 
 impl RuntimeState {
@@ -77,6 +81,8 @@ impl RuntimeState {
         Self {
             logs: Mutex::new(Vec::new()),
             http,
+            #[cfg(target_os = "macos")]
+            macos_capture: std::sync::Arc::new(macos_proxy::MacosCaptureManager::new()),
         }
     }
 }
@@ -152,6 +158,106 @@ async fn scan_wechat_user_id() -> Result<String, String> {
     tokio::task::spawn_blocking(fetch_wechat_user_id)
         .await
         .map_err(|e| format!("扫描线程执行异常: {}", e))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MacosCaptureStatusDto {
+    pub cert_installed: bool,
+    pub capturing: bool,
+    pub message: String,
+}
+
+#[cfg(target_os = "macos")]
+fn cert_dir_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("无法获取应用配置目录: {}", e))?
+        .join("certs");
+    if !dir.exists() {
+        fs::create_dir_all(&dir).map_err(|e| format!("创建证书目录失败: {}", e))?;
+    }
+    Ok(dir)
+}
+
+#[tauri::command]
+fn check_macos_capture_status(
+    app: AppHandle,
+    runtime: State<'_, RuntimeState>,
+) -> MacosCaptureStatusDto {
+    #[cfg(target_os = "macos")]
+    {
+        match cert_dir_path(&app) {
+            Ok(dir) => {
+                let s = macos_proxy::check_capture_status(&dir, &runtime.macos_capture);
+                MacosCaptureStatusDto {
+                    cert_installed: s.cert_installed,
+                    capturing: s.capturing,
+                    message: s.message,
+                }
+            }
+            Err(err) => MacosCaptureStatusDto {
+                cert_installed: false,
+                capturing: false,
+                message: err,
+            },
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, runtime);
+        MacosCaptureStatusDto {
+            cert_installed: false,
+            capturing: false,
+            message: "仅 macOS 使用本地代理监听".to_string(),
+        }
+    }
+}
+
+#[tauri::command]
+async fn install_macos_capture_cert(app: AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let dir = cert_dir_path(&app)?;
+        tokio::task::spawn_blocking(move || macos_proxy::install_ca_cert(&dir))
+            .await
+            .map_err(|e| format!("安装证书线程异常: {}", e))?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("仅 macOS 需要安装本地监听证书".to_string())
+    }
+}
+
+#[tauri::command]
+async fn start_macos_wechat_capture(
+    app: AppHandle,
+    runtime: State<'_, RuntimeState>,
+) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let dir = cert_dir_path(&app)?;
+        let manager = runtime.macos_capture.clone();
+        macos_proxy::start_capture_user_id(dir, manager).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, runtime);
+        Err("仅 macOS 支持本地监听获取".to_string())
+    }
+}
+
+#[tauri::command]
+fn cancel_macos_wechat_capture(runtime: State<'_, RuntimeState>) {
+    #[cfg(target_os = "macos")]
+    {
+        runtime.macos_capture.cancel();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = runtime;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -516,12 +622,13 @@ fn export_logs_to_file(
     let ts = Local::now().format("%Y%m%d_%H%M%S").to_string();
     let file_path = dir.join(format!("shnurunning_logs_{}.txt", ts));
 
+    let line_ending = if cfg!(target_os = "windows") { "\r\n" } else { "\n" };
     let content = if let Ok(guard) = runtime.logs.lock() {
         guard
             .iter()
             .map(|item| format!("[{}] [{}] {}", item.timestamp, item.level, item.message))
             .collect::<Vec<_>>()
-            .join("\r\n")
+            .join(line_ending)
     } else {
         String::new()
     };
@@ -552,12 +659,26 @@ fn get_simulation_track() -> Result<services::simulation_route::SimulationTrack,
 pub fn run() {
     tauri::Builder::default()
         .manage(RuntimeState::new())
+        .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(state) = window.try_state::<RuntimeState>() {
+                    state.macos_capture.cancel();
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             load_app_state,
             save_app_state,
             check_network,
             check_wechat_window,
             scan_wechat_user_id,
+            check_macos_capture_status,
+            install_macos_capture_cert,
+            start_macos_wechat_capture,
+            cancel_macos_wechat_capture,
             api_start_running_with_retry,
             api_save_running_data,
             api_sign_in_checkpoint,
